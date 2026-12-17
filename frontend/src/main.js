@@ -802,6 +802,16 @@ async function renderTicket(id) {
     document.getElementById('feedback')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
+  const formatSyncNotice = (folderSync, actionWord = 'guardada') => {
+    if (!folderSync || folderSync.skipped) return '';
+    if (folderSync.ok) {
+      return folderSync.mode === 'local'
+        ? ` · Copia ${actionWord} en carpeta local`
+        : ` · Copia ${actionWord} en Google Drive`;
+    }
+    return ` · (Aviso: no se pudo sincronizar con la carpeta: ${folderSync.error})`;
+  };
+
   const draw = () => {
     const invoiced = isInvoiced();
     const isLocked = locked();
@@ -825,6 +835,9 @@ async function renderTicket(id) {
         Ticket creado: ${esc(fmtDate(t.createdAt))}
         ${t.invoicedAt ? ` · Factura #${esc(invNumber)} generada: ${esc(fmtDate(t.invoicedAt))}` : ''}
         ${invData?.updatedAt ? ` · Editada: ${esc(fmtDate(invData.updatedAt))}` : ''}
+        ${invData?.driveSyncedAt ? ` · Sincronizada en carpeta: ${esc(fmtDate(invData.driveSyncedAt))}` : ''}
+        ${invData?.driveWebViewLink ? ` · <a href="${esc(invData.driveWebViewLink)}" target="_blank" rel="noopener">Abrir en Drive ↗</a>` : ''}
+        ${invData?.driveError ? ` · <span style="color: var(--danger);">Pendiente de Drive: ${esc(invData.driveError)}</span>` : ''}
       </p>
       ${t.warnings?.length ? `<ul class="warnings" role="alert">${t.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
       <details><summary>Ver foto</summary><img id="photo" alt="Foto del ticket"></details>
@@ -885,7 +898,9 @@ async function renderTicket(id) {
       </form>`}
 
       ${flash ? `<p id="feedback" class="notice" role="status" style="margin: 1rem 0 2.5rem;">${esc(flash)}</p>` : ''}
-      ${errorMsg ? `<p id="feedback" class="error" role="alert" style="margin: 1rem 0 2.5rem;">${esc(errorMsg)}</p>` : ''}`;
+      ${errorMsg ? `<p id="feedback" class="error" role="alert" style="margin: 1rem 0 2.5rem;">${esc(errorMsg)}</p>` : ''}
+      
+      <footer class="bar" style="margin-top: 2.5rem;"><a href="#/">← Tickets</a><span class="badge ${esc(t.status)}">${esc(STATUS[t.status])}</span></footer>`;
 
     api.ticketImageUrl(id).then((u) => { document.getElementById('photo').src = u; }).catch(() => {});
 
@@ -897,11 +912,9 @@ async function renderTicket(id) {
         t = await api.updateTicket(id, read());
         if (isInvoiced()) {
           const { customer, extras } = buildInvoicePayload();
-          await api.updateInvoice(t.invoiceId, customer, extras);
+          const resUpd = await api.updateInvoice(t.invoiceId, customer, extras);
           invData = await api.getInvoice(t.invoiceId);
-          flash = `Factura #${invData.number} actualizada y PDF regenerado.`;
-        } else {
-          flash = 'Cambios guardados';
+          flash = `Factura #${invData.number} actualizada y PDF regenerado${formatSyncNotice(resUpd.folderSync, 'actualizada')}.`;
         }
       } catch (err) {
         errorMsg = err.message;
@@ -984,7 +997,7 @@ async function renderTicket(id) {
         const inv = await api.createInvoice(id, customer, extras);
         t = await api.getTicket(id);
         invData = await api.getInvoice(inv.id).catch(() => null);
-        flash = `Factura #${inv.number} generada`;
+        flash = `Factura #${inv.number} generada${formatSyncNotice(inv.folderSync, 'guardada')}.`;
       } catch (err) {
         errorMsg = err.message;
       }

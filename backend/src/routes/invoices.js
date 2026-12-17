@@ -4,6 +4,7 @@ import { db, bucket } from '../firebase.js';
 import { requireRole } from '../auth.js';
 import { validateTicket } from '../parser.js';
 import { buildInvoicePdf, computeTax } from '../invoice.js';
+import { uploadBufferToDrive, getFolderStorageMode } from '../drive.js';
 
 const router = Router();
 const httpError = (status, message) => Object.assign(new Error(message), { status });
@@ -33,12 +34,62 @@ function parseInvoiceExtras(body = {}) {
   return { customerData, cleanPaymentMethod, cleanComment };
 }
 
-async function storePdf(invoiceRef, inv) {
+async function syncPdfToFolder(invoiceRef, inv, pdfBuffer) {
+  const mode = getFolderStorageMode();
+  if (mode === 'disabled') {
+    return { ok: false, skipped: true, mode: 'disabled' };
+  }
+
+  const filename = `factura-${inv.number || invoiceRef.id.slice(0, 8)}.pdf`;
+  try {
+    const result = await uploadBufferToDrive({
+      filename,
+      mimeType: 'application/pdf',
+      buffer: pdfBuffer,
+      existingFileId: mode === 'drive' ? (inv.driveFileId ?? null) : null,
+    });
+
+    const syncPatch = {
+      folderStorageMode: result.mode,
+      driveSyncedAt: FieldValue.serverTimestamp(),
+      driveError: null,
+    };
+    if (result.mode === 'drive' && result.id) {
+      syncPatch.driveFileId = result.id;
+      syncPatch.driveWebViewLink = result.webViewLink ?? null;
+    }
+
+    await invoiceRef.update(syncPatch);
+    return {
+      ok: true,
+      mode: result.mode,
+      fileId: result.id ?? null,
+      webViewLink: result.webViewLink ?? null,
+    };
+  } catch (err) {
+    console.error(`Error sincronizando ${filename} en carpeta (${mode}):`, err);
+    await invoiceRef.update({
+      driveError: err.message || 'Error al guardar en carpeta',
+    }).catch(() => {});
+    return {
+      ok: false,
+      mode,
+      error: err.message || 'No se pudo sincronizar el PDF en la carpeta',
+    };
+  }
+}
+
+async function storePdf(invoiceRef, inv, { syncFolder = true } = {}) {
   const pdf = await buildInvoicePdf(inv);
   const path = `invoices/${invoiceRef.id}.pdf`;
   await bucket.file(path).save(pdf, { contentType: 'application/pdf' });
   await invoiceRef.update({ pdfPath: path });
-  return pdf;
+
+  let folderSync = { ok: false, skipped: true, mode: getFolderStorageMode() };
+  if (syncFolder) {
+    folderSync = await syncPdfToFolder(invoiceRef, inv, pdf);
+  }
+  return { pdf, folderSync };
 }
 
 // Crear factura a partir de un ticket revisado
@@ -78,6 +129,10 @@ router.post('/', async (req, res, next) => {
         lines: t.items,
         tax: computeTax(t.totalCents),
         pdfPath: null,
+        driveFileId: null,
+        driveWebViewLink: null,
+        driveSyncedAt: null,
+        driveError: null,
         createdBy: req.user.uid,
         createdAt: now,
       };
@@ -92,8 +147,15 @@ router.post('/', async (req, res, next) => {
       return inv;
     });
 
-    await storePdf(invoiceRef, invoice).catch((e) => console.error('PDF pendiente de regenerar', e));
-    res.status(201).json({ id: invoiceRef.id, number: invoice.number });
+    let folderSync = { ok: false, skipped: true };
+    try {
+      const stored = await storePdf(invoiceRef, invoice);
+      folderSync = stored.folderSync;
+    } catch (e) {
+      console.error('PDF pendiente de regenerar', e);
+    }
+
+    res.status(201).json({ id: invoiceRef.id, number: invoice.number, folderSync });
   } catch (e) { next(e); }
 });
 
@@ -108,11 +170,12 @@ router.get('/:id', async (req, res, next) => {
       ...data,
       createdAt: toIso(data.createdAt),
       updatedAt: toIso(data.updatedAt),
+      driveSyncedAt: toIso(data.driveSyncedAt),
     });
   } catch (e) { next(e); }
 });
 
-// Actualizar una factura ya emitida y regenerar su PDF (solo admin)
+// Actualizar una factura ya emitida, regenerar su PDF y actualizar el archivo en Drive/carpeta (solo admin)
 router.put('/:id', requireRole('admin'), async (req, res, next) => {
   try {
     const invoiceRef = db.collection('invoices').doc(req.params.id);
@@ -149,9 +212,9 @@ router.put('/:id', requireRole('admin'), async (req, res, next) => {
     await invoiceRef.update(patch);
 
     const updatedInv = { ...currentInv, ...patch };
-    await storePdf(invoiceRef, updatedInv);
+    const { folderSync } = await storePdf(invoiceRef, updatedInv);
 
-    res.json({ id: invoiceRef.id, number: updatedInv.number });
+    res.json({ id: invoiceRef.id, number: updatedInv.number, folderSync });
   } catch (e) { next(e); }
 });
 
@@ -163,8 +226,12 @@ router.get('/:id/pdf', async (req, res, next) => {
     const inv = doc.data();
 
     let pdf;
-    if (inv.pdfPath && (await bucket.file(inv.pdfPath).exists())[0]) [pdf] = await bucket.file(inv.pdfPath).download();
-    else pdf = await storePdf(ref, inv);
+    if (inv.pdfPath && (await bucket.file(inv.pdfPath).exists())[0]) {
+      [pdf] = await bucket.file(inv.pdfPath).download();
+    } else {
+      const stored = await storePdf(ref, inv, { syncFolder: !inv.driveFileId });
+      pdf = stored.pdf;
+    }
 
     res.type('application/pdf').set('Content-Disposition', `inline; filename="${inv.number}.pdf"`).send(pdf);
   } catch (e) { next(e); }

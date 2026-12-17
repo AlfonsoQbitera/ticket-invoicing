@@ -4,3 +4,4 @@ frontend/dist/
 .env.*
 !.env.example
 .firebase/
+backend/facturas-guardadas/
