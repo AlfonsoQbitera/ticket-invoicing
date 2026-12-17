@@ -515,8 +515,10 @@ async function renderHome() {
       try {
         const res = await api.saveToDrive(chosen.map((t) => t.id), listState.downloadMode);
         const extra = res.skippedNoInvoice ? ` (${res.skippedNoInvoice} sin factura omitidos)` : '';
-        msg.className = 'notice';
-        msg.textContent = `Guardados ${res.savedCount} archivo${res.savedCount === 1 ? '' : 's'} en Google Drive${extra}.`;
+        const failed = res.errors?.length;
+        msg.className = failed ? 'error' : 'notice';
+        msg.textContent = `Guardados ${res.savedCount} archivo${res.savedCount === 1 ? '' : 's'} en Google Drive${extra}.`
+          + (failed ? ` Errores: ${res.errors.join(' · ')}` : '');
       } catch (err) {
         msg.className = 'error';
         msg.textContent = err.message;
