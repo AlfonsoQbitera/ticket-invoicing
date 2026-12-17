@@ -35,8 +35,6 @@ export const invoicePdfBlob = async (id) => (await request(`/invoices/${id}/pdf`
 
 export const ticketImageUrl = async (id) => URL.createObjectURL(await ticketImageBlob(id));
 export const invoicePdfUrl = async (id) => URL.createObjectURL(await invoicePdfBlob(id));
-export const saveToDrive = async (ticketIds, mode = 'invoices') =>
-  (await request('/drive/save', json('POST', { ticketIds, mode }))).json();
 
 /* Gestión de usuarios (solo admin) */
 export const listUsers = async () => (await request('/users')).json();

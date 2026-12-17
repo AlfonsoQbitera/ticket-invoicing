@@ -221,7 +221,6 @@ async function renderHome() {
             <option value="tickets" ${listState.downloadMode === 'tickets' ? 'selected' : ''}>Descargar: Solo tickets (JPG)</option>
           </select>
           <button type="button" id="download-selected" class="btn-secondary" disabled>Descargar selección</button>
-          ${isAdmin ? '<button type="button" id="save-drive" class="btn-secondary" disabled>Guardar en Drive</button>' : ''}
           <button type="button" id="download-all" class="btn-primary-sm" disabled>Descargar todos</button>
         </div>
       </div>
@@ -365,12 +364,6 @@ async function renderHome() {
 
     btnAll.disabled = downloading || downloadableVisible.length === 0;
     btnAll.textContent = `Descargar todos (${downloadableVisible.length})`;
-
-    const btnDrive = document.getElementById('save-drive');
-    if (btnDrive) {
-      btnDrive.disabled = downloading || selectedItems.length === 0;
-      btnDrive.textContent = selectedIds.size ? `Guardar en Drive (${selectedItems.length})` : 'Guardar en Drive';
-    }
   };
 
   const runZipDownload = async (items) => {
@@ -499,35 +492,6 @@ async function renderHome() {
     const chosen = items.length ? items : allTickets.filter((t) => selectedIds.has(t.id));
     runZipDownload(chosen);
   };
-
-  const btnDrive = document.getElementById('save-drive');
-  if (btnDrive) {
-    btnDrive.onclick = async () => {
-      if (downloading) return;
-      const items = visibleTickets.filter((t) => selectedIds.has(t.id));
-      const chosen = items.length ? items : allTickets.filter((t) => selectedIds.has(t.id));
-      if (!chosen.length) return;
-
-      downloading = true;
-      syncBulkControls();
-      msg.className = 'muted';
-      msg.textContent = 'Guardando en Google Drive…';
-      try {
-        const res = await api.saveToDrive(chosen.map((t) => t.id), listState.downloadMode);
-        const extra = res.skippedNoInvoice ? ` (${res.skippedNoInvoice} sin factura omitidos)` : '';
-        const failed = res.errors?.length;
-        msg.className = failed ? 'error' : 'notice';
-        msg.textContent = `Guardados ${res.savedCount} archivo${res.savedCount === 1 ? '' : 's'} en Google Drive${extra}.`
-          + (failed ? ` Errores: ${res.errors.join(' · ')}` : '');
-      } catch (err) {
-        msg.className = 'error';
-        msg.textContent = err.message;
-      } finally {
-        downloading = false;
-        syncBulkControls();
-      }
-    };
-  }
 
   document.getElementById('download-all').onclick = () => {
     runZipDownload(visibleTickets);

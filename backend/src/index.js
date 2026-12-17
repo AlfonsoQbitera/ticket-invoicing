@@ -3,7 +3,6 @@ import { requireAuth } from './auth.js';
 import tickets from './routes/tickets.js';
 import invoices from './routes/invoices.js';
 import users from './routes/users.js';
-import drive from './routes/drive.js';
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -15,7 +14,6 @@ app.get('/api/me', (req, res) => res.json(req.user));
 app.use('/api/tickets', tickets);
 app.use('/api/invoices', invoices);
 app.use('/api/users', users);
-app.use('/api/drive', drive);
 
 app.use((err, _req, res, _next) => {
   console.error(err);
