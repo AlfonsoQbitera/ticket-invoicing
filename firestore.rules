@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Todo el acceso pasa por la API de Cloud Run (Admin SDK, que ignora estas reglas).
+    // Los clientes no leen ni escriben directamente.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
